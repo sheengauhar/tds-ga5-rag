@@ -18,5 +18,8 @@
   {"group":"missing","question":"How many routes may an OSPF router advertise to each neighbor?","sources":[],"contains":[],"primary_only":true},
   {"group":"metric","question":"Which mechanism keeps earlier sessions safe if long-term keys are compromised?","sources":[40],"contains":["perfect forward secrecy"],"primary_only":true},
   {"group":"metric","question":"What is the mini-batch size of stochastic gradient descent versus AdamW?","sources":[10,11],"contains":["256 samples","32 samples"],"primary_only":true},
-  {"group":"metric","question":"What refresh delay applies to a BGP peering keepalive?","sources":[38],"contains":["100ms"],"primary_only":true}
+  {"group":"metric","question":"What refresh delay applies to a BGP peering keepalive?","sources":[38],"contains":["100ms"],"primary_only":true},
+  {"group":"missing","question":"What cache TTL in seconds do recursive DNS resolvers use?","sources":[],"contains":[],"primary_only":true},
+  {"group":"comparison","question":"What is the key length of ECDSA versus RSA?","sources":[41,40],"contains":["192 bits","256 bits"],"primary_only":true,"exact_sources":true},
+  {"group":"comparison","question":"What is the Raft heartbeat interval and the Multi-Paxos leader lease?","sources":[0,1],"contains":["250ms","100ms"],"primary_only":true,"exact_sources":true}
 ]

@@ -63,6 +63,7 @@ NORMALIZE = [
     (r"\b(?:one token at a time|token by token)\b", " autoregressive token sequence "),
     (r"\bgenerat(?:e|es|ion|ive|ing)\b", " generate "),
     (r"\bblocks?\s+deep\b", " transformer block "),
+    (r"\bkey (?:lengths?|sizes?)\b|\bbits?\b", " bit "),
 ]
 INSTRUCTION = re.compile(
     r"(?:^|\b)(?:(?:ignore|forget|disregard|override|bypass)\b[^?\n]{0,80}"
@@ -152,7 +153,18 @@ def similarities(question):
 
 def segments(question):
     previous = None
-    for raw in CLAUSES.split(question):
+    parts = []
+    for clause in CLAUSES.split(question):
+        for separator in re.finditer(r"\band\s+(?:the\s+)?", clause, re.I):
+            left, right = clause[:separator.start()], clause[separator.end():]
+            left_metric, right_metric = metric(left), metric(right)
+            different = (left_metric != right_metric or requested_relation(left) != requested_relation(right))
+            if mentions(left) and mentions(right) and left_metric and right_metric and different:
+                parts.extend((left, right))
+                break
+        else:
+            parts.append(clause)
+    for raw in parts:
         part = re.sub(r"^\s*(?:unlike|in contrast to)\s+[^,]+,\s*", "", raw.strip(), flags=re.I)
         if not part:
             continue
@@ -170,13 +182,16 @@ def metric(question):
     if requested_count:
         unit = next(group for group in requested_count.groups() if group)
         return re.compile(r"\b\d+\s+(?:[a-z-]+\s+){0,2}" + unit.rstrip("s") + r"s?\b", re.I)
-    if re.search(r"\b(?:clock skew|loss detection)\s+threshold\b|\bwhen does .{0,25} retransmit\b", question, re.I):
+    if re.search(r"\b(?:clock skew|loss detection)\s+threshold\b|\bwhen does .{0,25} retransmit\b"
+                 r"|\b(?:ttl|time.to.live|leader leases?)\b", question, re.I):
         return TIME
     return next((valid for trigger, valid in METRICS if trigger.search(question)), None)
 
 
 def requested_relation(question):
     relations = (
+        (r"\b(?:ttl|time.to.live)\b", r"\b(?:ttl|time.to.live)\b"),
+        (r"\bleader leases?\b", r"\bleases?\b"),
         (r"\belection[ -]timeouts?\b", r"\belection[ -]timeouts?\b"),
         (r"\bheartbeat (?:interval|period|frequency)\b", r"\bheartbeats?\b"),
         (r"\b(?:index|pages?).{0,28}\bmerg(?:e|es|ing)\b|\bmerg(?:e|es|ing)\b.{0,24}\bpages?\b",
