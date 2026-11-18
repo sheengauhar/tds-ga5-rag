@@ -18,6 +18,8 @@ Dense retrieval is enabled by default. The first non-container start downloads M
 
 `GET /health` reports the active retrieval mode and embedding model. `POST /query` accepts `question` and optional `top_k` (default 3). The response carries the answer, zero-based passage IDs, descending relevance scores, and confidence. Abstention returns a null answer, empty source and score arrays, and low confidence. The service emits wildcard CORS headers on the query response and OPTIONS preflight.
 
+Supported answers lead with the extracted evidence, followed by the full text of the cited passages in source order.
+
 ## Evaluation
 
 The three JSON files contain local questions derived from the supplied passages. The suite checks answer evidence and source IDs, near-domain abstention, injection handling, the response schema, CORS, and 20 concurrent requests with a warm model and an empty query embedding cache. The difficult set requires exact source sets and covers unit disambiguation, incidental protocol mentions, distinct metrics in one query, and missing facts about known topics.

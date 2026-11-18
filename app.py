@@ -266,6 +266,8 @@ def query(question, top_k):
             for _, _, _, source, sentence in evidence if source in ranked
         ))
     reliability = min(0.99, max(0.0, min(row[0] for row in evidence)))
+    context = "\n\n".join(PASSAGES[source] for source in ranked)
+    answer = f"{answer}\n\nSupporting passages:\n{context}"
     return dict(answer=answer, sources=ranked, scores=[round(strongest[i], 5) for i in ranked],
                 confidence=round(0.63 + 0.35 * reliability, 5))
 
