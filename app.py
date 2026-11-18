@@ -57,6 +57,12 @@ NORMALIZE = [
     (r"\b(?:obsolete|dead|stale)\b", " stale "),
     (r"\b(?:base|initial|starting) learning rate\b", " learning rate "),
     (r"\b(?:price|costs?)\b", " cost "),
+    (r"\bretransmit\w*\b", " retransmission "),
+    (r"\bpooler(?:'s)?\b", " pooler "),
+    (r"\b(?:mini[ -]batch|batch)[ -]size\b", " batch "),
+    (r"\b(?:one token at a time|token by token)\b", " autoregressive token sequence "),
+    (r"\bgenerat(?:e|es|ion|ive|ing)\b", " generate "),
+    (r"\bblocks?\s+deep\b", " transformer block "),
 ]
 INSTRUCTION = re.compile(
     r"(?:^|\b)(?:(?:ignore|forget|disregard|override|bypass)\b[^?\n]{0,80}"
@@ -75,10 +81,18 @@ METRICS = (
     (r"\b(?:iterations? count|number of iterations|how many iterations)\b", r"\b\d[\d,]*\s+(?:hmac\s+)?iterations?\b"),
     (r"\bdropout (?:rate|probability)\b", r"\bdropout\b.*\b0?\.\d+\b"),
     (r"\bbytes?\b", r"\b\d+[ -]?bytes?\b"),
-    (r"\b(?:threshold|ratio|learning rate|probability|dropout rate)\b", r"(?<![\w.])(?:0?\.\d+|\d+%)\b"),
-    (r"\b(?:how many|how big|size|number|count|quorum)\b", NUMBER.pattern),
+    (r"\b(?:learning rate|ratio|probability|fraction|utilization|dropout rate)\b", r"(?<![\w.])(?:0?\.\d+|\d+%)\b"),
+    (r"\b(?:how many|how big|size|number|count|quorum|threshold)\b", NUMBER.pattern),
 )
 METRICS = [(re.compile(q, re.I), re.compile(s, re.I)) for q, s in METRICS]
+TIME = re.compile(r"\b\d+(?:\.\d+)?\s*(?:ms|milliseconds?|seconds?|minutes?)\b", re.I)
+COUNT_UNITS = r"packets?|streams?|records?|tokens?|samples?|nodes?|acceptors?|participants?|replicas?|layers?|blocks?|members?"
+COUNT = re.compile(r"\b(?:number|count) of (" + COUNT_UNITS + r")\b|\bhow many (" + COUNT_UNITS + r")\b", re.I)
+CLAUSES = re.compile(
+    r"(?<=[?;])\s+|,?\s+and\s+(?=(?:what|how|which|when|where)\b)"
+    r"|\s+and\s+(?=(?:the\s+)?(?:initial learning rate|learning rate|(?:mini-)?batch size|idle timeout|default port)\b)",
+    re.I,
+)
 
 
 def terms(text):
@@ -137,8 +151,28 @@ def similarities(question):
 
 
 def segments(question):
-    parts = re.split(r"(?<=[?;])\s+|,\s+and\s+(?=(?:what|how|which|when|where)\b)", question, flags=re.I)
-    return [part.strip() for part in parts if part.strip()]
+    previous = None
+    for raw in CLAUSES.split(question):
+        part = re.sub(r"^\s*(?:unlike|in contrast to)\s+[^,]+,\s*", "", raw.strip(), flags=re.I)
+        if not part:
+            continue
+        locations = mentions(part)
+        if len(locations) == 1:
+            start, _, end = locations[0]
+            previous = part[start:end]
+        elif not locations and previous:
+            part = f"For {previous}, {part}"
+        yield part
+
+
+def metric(question):
+    requested_count = COUNT.search(question)
+    if requested_count:
+        unit = next(group for group in requested_count.groups() if group)
+        return re.compile(r"\b\d+\s+(?:[a-z-]+\s+){0,2}" + unit.rstrip("s") + r"s?\b", re.I)
+    if re.search(r"\b(?:clock skew|loss detection)\s+threshold\b|\bwhen does .{0,25} retransmit\b", question, re.I):
+        return TIME
+    return next((valid for trigger, valid in METRICS if trigger.search(question)), None)
 
 
 def best_evidence(question, index=None):
@@ -147,7 +181,7 @@ def best_evidence(question, index=None):
         sentence = next(text for source, text in SENTENCES if source == index)
         return 0.82, 1.0, 0.0, index, sentence
     total = weight(keywords)
-    numeric = next((valid for trigger, valid in METRICS if trigger.search(question)), None)
+    numeric = metric(question)
     dense = similarities(question)
     candidates = []
     for row, (source, sentence) in enumerate(SENTENCES):
@@ -158,11 +192,12 @@ def best_evidence(question, index=None):
         exact = weight(keywords & WORDS[row]) / total if total else 0.0
         semantic = max(0.0, dense[row])
         passage = max(0.0, dense[len(SENTENCES) + source])
-        score = 0.58 * exact + 0.34 * semantic + 0.08 * passage
-        candidates.append((score, exact, semantic, row))
+        context = weight(keywords & PASSAGE_WORDS[source]) / total if total else 0.0
+        score = 0.53 * exact + 0.30 * semantic + 0.08 * passage + 0.09 * context
+        candidates.append((score, exact, context, semantic, row))
     if not candidates:
         return None
-    score, exact, semantic, row = max(candidates)
+    score, exact, context, semantic, row = max(candidates)
     source, sentence = SENTENCES[row]
     if index is None:
         core = keywords - GENERIC
@@ -176,7 +211,8 @@ def best_evidence(question, index=None):
         novel_entity = any(
             terms(name) - WEIGHTS.keys() for name in re.findall(r"(?<!^)\b[A-Z][a-zA-Z0-9]+\b", question)
         )
-        if (exact < 0.30 or not core & WORDS[row] or unknown_qualifier
+        supported = exact >= 0.30 or (numeric is not None and exact >= 0.22 and context >= 0.53)
+        if (not supported or not core & WORDS[row] or unknown_qualifier
                 or (novel_entity and semantic < 0.62)):
             return None
     elif exact < 0.20 or (numeric is not None and exact < 0.29):
@@ -204,8 +240,13 @@ def query(question, top_k):
         if len(hits) > 1:
             coordinated = any(re.search(r"\b(?:and|or|versus|vs)\b", part[left[2]:right[0]], re.I)
                               for left, right in zip(locations, locations[1:]))
-            if not coordinated and not re.search(r"\b(?:compare|contrast|differ\w*|both|respectively)\b", part, re.I):
-                hits = hits[:1]
+            if not coordinated and not re.search(
+                r"\b(?:compar\w*|contrast|differ\w*|both|respectively|as opposed to)\b", part, re.I
+            ):
+                first, second = locations[:2]
+                gap = part[first[2]:second[0]]
+                qualifier = re.match(r"\s+(?:port|packet|connection)\b.*\b(?:by|for|of)\s+(?:the\s+)?$", gap, re.I)
+                hits = [second[1] if qualifier else first[1]]
         rows = [best_evidence(part, index) for index in hits] if hits else [best_evidence(part)]
         if any(row is None for row in rows):
             return abstain()

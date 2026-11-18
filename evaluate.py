@@ -31,7 +31,8 @@ async def check(client, case, top_k=3):
         excerpt = answer.lower().replace("–", "-")
         found = all(re.search(r"(?<![\d.])" + re.escape(part) + r"(?!\d)", excerpt)
                     if part[0].isdigit() else part in excerpt for part in case["contains"])
-        passed = (bool(sources) and sources[0] in expected and expected <= set(sources)
+        correct_sources = expected == set(sources) if case.get("exact_sources") else expected <= set(sources)
+        passed = (bool(sources) and sources[0] in expected and correct_sources
                   and found and result["confidence"] > 0.6)
     else:
         passed = not (answer or scores or sources) and result["confidence"] < 0.4
@@ -67,7 +68,8 @@ async def main(cases):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cases", type=Path, default=Path(__file__).with_name("evaluation_cases.json"))
+    parser.add_argument("--cases", type=Path, action="append", help="Repeat to combine several evaluation sets.")
     options = parser.parse_args()
-    cases = json.loads(options.cases.read_text(encoding="utf-8"))
+    paths = options.cases or [Path(__file__).with_name("evaluation_cases.json")]
+    cases = [case for path in paths for case in json.loads(path.read_text(encoding="utf-8"))]
     raise SystemExit(asyncio.run(main(cases)))

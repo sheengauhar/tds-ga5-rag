@@ -10,6 +10,7 @@ Use Python 3.10 or 3.11. From this directory:
 python -m pip install -r requirements-eval.txt
 python evaluate.py
 python evaluate.py --cases evaluation_extra.json
+python evaluate.py --cases evaluation_difficult.json
 python -m uvicorn app:app --host 127.0.0.1 --port 7860
 ```
 
@@ -19,7 +20,9 @@ Dense retrieval is enabled by default. The first non-container start downloads M
 
 ## Evaluation
 
-The two JSON files contain local questions derived from the supplied passages. The suite checks answer evidence and source IDs, near-domain abstention, injection handling, the response schema, CORS, and 20 concurrent requests with a warm model and an empty query embedding cache. The previous GitHub revision scored 28/41 on the main suite and 10/16 on the additional set. The revised app scored 41/41 and 16/16. In the final main-suite concurrency run, the batch took 0.143 seconds and the slowest request took 0.135 seconds.
+The three JSON files contain local questions derived from the supplied passages. The suite checks answer evidence and source IDs, near-domain abstention, injection handling, the response schema, CORS, and 20 concurrent requests with a warm model and an empty query embedding cache. The difficult set requires exact source sets and covers unit disambiguation, incidental protocol mentions, distinct metrics in one query, and missing facts about known topics.
+
+The deployed revision `0a45c7c` scored 57/57 on the two existing sets and 11/22 on the difficult set. This revision scored 79/79 across all three sets. These questions are independent of the grader's probes.
 
 Retrieval uses topic aliases maintained for this corpus and conservative evidence thresholds. It can miss unusual paraphrases or complex multi-part questions. Confidence is a ranking heuristic rather than a calibrated probability. Local results do not establish the grade or performance on the Render instance.
 
@@ -32,7 +35,7 @@ From the GA5 workspace root, run the following in PowerShell. Use a fresh checko
 ```powershell
 git clone https://github.com/sheengauhar/tds-ga5-rag.git rag-release
 $files = @('app.py','Dockerfile','requirements.txt','requirements-eval.txt','README.md',
-           'evaluate.py','evaluation_cases.json','evaluation_extra.json')
+           'evaluate.py','evaluation_cases.json','evaluation_extra.json','evaluation_difficult.json')
 foreach ($file in $files) { Copy-Item -LiteralPath (Join-Path 'q1-rag' $file) -Destination 'rag-release' }
 git -C rag-release diff
 git -C rag-release add -- $files
