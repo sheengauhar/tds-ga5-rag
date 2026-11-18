@@ -179,25 +179,32 @@ def best_evidence(question, index=None):
     keywords = terms(without_topics(question))
     if not keywords and index is not None:
         sentence = next(text for source, text in SENTENCES if source == index)
-        return 0.82, 1.0, 0.0, index, sentence
+        return (0.82, 1.0, 0.0, index, sentence), {}
     total = weight(keywords)
     numeric = metric(question)
     dense = similarities(question)
+    eligible = (None if index is None else {
+        source for source, passage in enumerate(PASSAGES)
+        if source == index or TOPIC_RE[index].search(passage)
+    })
+    contexts = [weight(keywords & words) / total if total else 0.0 for words in PASSAGE_WORDS]
     candidates = []
     for row, (source, sentence) in enumerate(SENTENCES):
-        if index is not None and source != index:
+        if eligible is not None and source not in eligible:
             continue
         if numeric is not None and not numeric.search(sentence):
             continue
         exact = weight(keywords & WORDS[row]) / total if total else 0.0
         semantic = max(0.0, dense[row])
         passage = max(0.0, dense[len(SENTENCES) + source])
-        context = weight(keywords & PASSAGE_WORDS[source]) / total if total else 0.0
+        context = contexts[source]
         score = 0.53 * exact + 0.30 * semantic + 0.08 * passage + 0.09 * context
         candidates.append((score, exact, context, semantic, row))
-    if not candidates:
+    primary = [candidate for candidate in candidates
+               if index is None or SENTENCES[candidate[-1]][0] == index]
+    if not primary:
         return None
-    score, exact, context, semantic, row = max(candidates)
+    score, exact, context, semantic, row = max(primary)
     source, sentence = SENTENCES[row]
     if index is None:
         core = keywords - GENERIC
@@ -217,7 +224,29 @@ def best_evidence(question, index=None):
             return None
     elif exact < 0.20 or (numeric is not None and exact < 0.29):
         return None
-    return score, exact, semantic, source, sentence
+    alternatives = {}
+    core = keywords - GENERIC
+    # Numeric corroboration must support the same value, not a competing metric.
+    values = metric_values(numeric, sentence)
+    for other_score, other_exact, _, other_semantic, other_row in candidates:
+        other_source, other_sentence = SENTENCES[other_row]
+        if other_source == source or other_score < score * 0.78 or other_exact < 0.30:
+            continue
+        overlap = core & WORDS[row] & WORDS[other_row]
+        same_value = bool(values & metric_values(numeric, other_sentence))
+        if len(overlap) < 2 or (numeric is not None and not same_value):
+            continue
+        if numeric is None and (other_semantic < 0.43 or len(overlap) < 3):
+            continue
+        alternatives[other_source] = max(other_score, alternatives.get(other_source, 0.0))
+    return (score, exact, semantic, source, sentence), alternatives
+
+
+def metric_values(pattern, sentence):
+    if pattern is None:
+        return set()
+    return {value for match in pattern.finditer(sentence)
+            for value in re.findall(r"\d+(?:\.\d+)?", match.group())}
 
 
 def abstain():
@@ -234,6 +263,7 @@ def query(question, top_k):
         return abstain()
 
     evidence = []
+    corroboration = {}
     for part in segments(question):
         locations = mentions(part)
         hits = list(dict.fromkeys(index for _, index, _ in locations))
@@ -250,7 +280,10 @@ def query(question, top_k):
         rows = [best_evidence(part, index) for index in hits] if hits else [best_evidence(part)]
         if any(row is None for row in rows):
             return abstain()
-        evidence.extend(rows)
+        for record, alternatives in rows:
+            evidence.append(record)
+            for source, score in alternatives.items():
+                corroboration[source] = max(score, corroboration.get(source, 0.0))
     if not evidence:
         return abstain()
 
@@ -258,6 +291,15 @@ def query(question, top_k):
     for score, exact, semantic, source, sentence in evidence:
         strongest[source] = max(score, strongest.get(source, 0.0))
     ranked = sorted(strongest, key=lambda source: (-strongest[source], source))[:top_k]
+    if len(ranked) < top_k:
+        ceiling = strongest[ranked[-1]]
+        for source in sorted(corroboration, key=lambda key: (-corroboration[key], key)):
+            if source not in strongest:
+                strongest[source] = min(ceiling, corroboration[source])
+                ceiling = strongest[source]
+                ranked.append(source)
+                if len(ranked) == top_k:
+                    break
     if len(evidence) == 1:
         answer = evidence[0][-1]
     else:

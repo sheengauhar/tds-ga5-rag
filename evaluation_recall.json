@@ -1,0 +1,7 @@
+[
+  {"group":"corroboration","question":"How much time do replica read repairs take?","sources":[6,8],"contains":["250ms"],"exact_sources":true},
+  {"group":"corroboration","question":"What buffer saturation threshold triggers HTTP stream flow control?","sources":[34,35],"contains":["0.9"],"exact_sources":true},
+  {"group":"scope","question":"What default transport port is used by QUIC for client connections?","sources":[31],"contains":["5432"],"exact_sources":true},
+  {"group":"scope","question":"What warmup learning rate prevents gradient explosion in a transformer?","sources":[19],"contains":["0.001"],"exact_sources":true},
+  {"group":"abstain","question":"What is the maximum JWT payload size in bytes?","sources":[],"contains":[],"exact_sources":true}
+]

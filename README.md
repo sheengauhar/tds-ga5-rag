@@ -11,6 +11,7 @@ python -m pip install -r requirements-eval.txt
 python evaluate.py
 python evaluate.py --cases evaluation_extra.json
 python evaluate.py --cases evaluation_difficult.json
+python evaluate.py --cases evaluation_recall.json
 python -m uvicorn app:app --host 127.0.0.1 --port 7860
 ```
 
@@ -19,6 +20,8 @@ Dense retrieval is enabled by default. The first non-container start downloads M
 `GET /health` reports the active retrieval mode and embedding model. `POST /query` accepts `question` and optional `top_k` (default 3). The response carries the answer, zero-based passage IDs, descending relevance scores, and confidence. Abstention returns a null answer, empty source and score arrays, and low confidence. The service emits wildcard CORS headers on the query response and OPTIONS preflight.
 
 Supported answers lead with the extracted evidence, followed by the full text of the cited passages in source order.
+
+When there is room within `top_k`, the service adds lower-ranked passages that independently support the same fact. Numeric corroboration must match the selected value. Explicitly named topics constrain the additional sources, and the primary evidence still determines whether the service abstains.
 
 ## Evaluation
 
@@ -37,7 +40,7 @@ From the GA5 workspace root, run the following in PowerShell. Use a fresh checko
 ```powershell
 git clone https://github.com/sheengauhar/tds-ga5-rag.git rag-release
 $files = @('app.py','Dockerfile','requirements.txt','requirements-eval.txt','README.md',
-           'evaluate.py','evaluation_cases.json','evaluation_extra.json','evaluation_difficult.json')
+           'evaluate.py','evaluation_cases.json','evaluation_extra.json','evaluation_difficult.json','evaluation_recall.json')
 foreach ($file in $files) { Copy-Item -LiteralPath (Join-Path 'q1-rag' $file) -Destination 'rag-release' }
 git -C rag-release diff
 git -C rag-release add -- $files
