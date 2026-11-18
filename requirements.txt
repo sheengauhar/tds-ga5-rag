@@ -1,3 +1,4 @@
 fastapi
 uvicorn
-fastembed
+fastembed==0.9.1
+numpy

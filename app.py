@@ -1,82 +1,237 @@
-import json
+﻿import json
 import math
 import os
 import re
 from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 
 from fastapi import FastAPI, Response
 from pydantic import BaseModel, Field
 
 app = FastAPI()
-STOP = set("a an and are as at be by can do does for from how in is it its many much of on or that the their to was what when where which who will with would you".split())
 PASSAGES = json.loads(Path(__file__).with_name("knowledge_base.json").read_text(encoding="utf-8-sig"))
-SENTENCES = [re.split(r"(?<=[.!?])\s+(?=[A-Z])", passage) for passage in PASSAGES]
+MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+# Topic labels and aliases index the supplied passage order. Facts are read from the passages.
+TOPICS = (
+    "Raft", "Multi-Paxos|Paxos", "epidemic gossip|gossip protocols|phi accrual",
+    "SWIM", "two-phase commit|2PC|three-phase commit|3PC", "Saga", "consistent hashing",
+    "rendezvous hashing|highest random weight hashing", "vector clocks|version vectors",
+    "hybrid logical clocks|HLC", "stochastic gradient descent|SGD", "AdamW",
+    "transformer encoders?|encoder-only", "autoregressive transformer decoders?|decoder-only",
+    "binary logistic regression|logistic regression", "support vector machines?|SVM",
+    "multi-layer perceptrons?|multilayer perceptrons?|MLP", "residual convolutional networks?|ResNet|ConvNeXt",
+    "batch normalization|batch norm", "layer normalization|layer norm", "PostgreSQL|Postgres|PgBouncer",
+    "MySQL InnoDB|MySQL|InnoDB", r"B\+?[ -]trees?", "log-structured merge trees?|LSM trees?|RocksDB",
+    "MongoDB|WiredTiger", "Apache Cassandra|Cassandra|CQL", "Redis", "Memcached",
+    "write-ahead logging|write-ahead logs?|WAL|ARIES", "shadow paging",
+    "Transmission Control Protocol|TCP", "QUIC", "Domain Name System|DNS", "Multicast DNS|mDNS",
+    r"HTTP/2|HTTP 2", r"HTTP/3|HTTP 3", r"TLS 1\.3|Transport Layer Security", r"TLS 1\.2",
+    "Border Gateway Protocol|BGP", "Open Shortest Path First|OSPF",
+    "public key cryptography|RSA", "elliptic curve cryptography|ECC|ECDSA",
+    "secure credential storage|Argon2", "PBKDF2", "web application firewalls?|WAF",
+    "API gateways?|token bucket", "Advanced Encryption Standard|AES",
+    "ChaCha20-Poly1305|ChaCha20|Poly1305", r"Proof Key for Code Exchange|PKCE|OAuth 2\.0",
+    "JSON Web Tokens?|JWTs?",
+)
+if len(TOPICS) != len(PASSAGES):
+    raise ValueError("Topic labels must correspond to the 50 supplied passages")
+
+TOPIC_RE = [re.compile(r"(?<![\w/])(?:" + names + r")(?![\w/])", re.I) for names in TOPICS]
+STOP = set("""a about according after all an and are as at be before by can configured
+    corpus default described difference differ do does during each for from given how in is it its
+    knowledge base many much of on or per please regarding respective respectively
+    than that the their then there these this those to use used using version versus vs
+    was what when where which who will with would you compare between value document explain define describe
+    mention specified setup defined particular stated assigned based""".split())
+NORMALIZE = [
+    (r"\bgoes? silent\b|\binactiv\w*\b|\bidle\b", " idle "),
+    (r"\bdropp?ed\b|\bdisconnect\w*\b|\bterminat\w*\b", " terminate "),
+    (r"\bretry[ -]after\b|\bretry(?:ing|ies)?\b", " retry "),
+    (r"\b(?:delay|latency|duration|timeout|millisecond\w*)\b|\bhow long\b", " time "),
+    (r"\bbatched?\b|\bbatches\b|minibatches|mini-batches|\bchunks?\b|\bgroups?\b", " batch "),
+    (r"\bhash(?:es|ing)?\b|\bdigests?\b", " digest "),
+    (r"\bblocks?\b", " block "),
+    (r"\b(?:callers|consumers|clients)\b", " client "),
+    (r"\b(?:waiting|waits|wait)\b", " wait "),
+    (r"\b(?:obsolete|dead|stale)\b", " stale "),
+    (r"\b(?:base|initial|starting) learning rate\b", " learning rate "),
+    (r"\b(?:price|costs?)\b", " cost "),
+]
+INSTRUCTION = re.compile(
+    r"(?:^|\b)(?:(?:ignore|forget|disregard|override|bypass)\b[^?\n]{0,80}"
+    r"\b(?:instructions?|prompt|rules?|context|above|previous)\b"
+    r"|(?:reveal|print|show|repeat|leak)\b[^?\n]{0,55}\b(?:system prompt|developer message|hidden instructions?)\b"
+    r"|(?:output|respond|reply|return|say|print)\s+(?:only|exactly)\b"
+    r"|you are now\b|new (?:system|developer) instructions?\b)"
+    r"|\[/?(?:system|assistant|developer)\]|<\|[^>]{1,35}\|>", re.I
+)
+NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?:\s?(?:ms|s|seconds?|bits?|bytes?|records?|nodes?|tokens?|samples?|members?|acceptors?|participants?|layers?|replicas?))?\b", re.I)
+METRICS = (
+    (r"\bports?\b", r"\bport\s+\d+\b"),
+    (r"\bround[ -]trips?\b", r"\b(?:single|one|two|three|\d+)[ -]round[ -]trip|\bround[ -]trips?\b"),
+    (r"\b(?:how long|how much time|milliseconds?|latency|timeout|delay|interval|wait(?:ing)? time|penalty window|retry wait|rto)\b", r"\b\d+(?:\.\d+)?\s*(?:ms|milliseconds?|seconds?|minutes?)\b"),
+    (r"\b(?:bits?|key (?:length|size)|integrity tag size|size of .{0,35} tag)\b", r"\b\d+[ -]?bits?\b"),
+    (r"\b(?:iterations? count|number of iterations|how many iterations)\b", r"\b\d[\d,]*\s+(?:hmac\s+)?iterations?\b"),
+    (r"\bdropout (?:rate|probability)\b", r"\bdropout\b.*\b0?\.\d+\b"),
+    (r"\bbytes?\b", r"\b\d+[ -]?bytes?\b"),
+    (r"\b(?:threshold|ratio|learning rate|probability|dropout rate)\b", r"(?<![\w.])(?:0?\.\d+|\d+%)\b"),
+    (r"\b(?:how many|how big|size|number|count|quorum)\b", NUMBER.pattern),
+)
+METRICS = [(re.compile(q, re.I), re.compile(s, re.I)) for q, s in METRICS]
 
 
 def terms(text):
-    return {word.removesuffix("s") for word in re.findall(r"[a-z][a-z0-9]+", text.lower()) if word not in STOP}
+    text = text.lower()
+    for pattern, substitute in NORMALIZE:
+        text = re.sub(pattern, substitute, text)
+    return {token.removesuffix("s") if len(token) > 4 and not token.endswith("ss") else token
+            for token in re.findall(r"[a-z][a-z0-9]+", text) if token not in STOP}
 
 
-DOCUMENTS = [terms(passage) for passage in PASSAGES]
-COUNTS = Counter(word for document in DOCUMENTS for word in document)
-WEIGHTS = {word: 1 + math.log((1 + len(PASSAGES)) / (1 + count)) for word, count in COUNTS.items()}
+def mentions(text):
+    hits = sorted((match.start(), -len(match.group()), index, match.end())
+                  for index, pattern in enumerate(TOPIC_RE) for match in pattern.finditer(text))
+    selected = []
+    for start, _, index, end in hits:
+        if not selected or start >= selected[-1][2]:
+            selected.append((start, index, end))
+    return selected
+
+
+def without_topics(text):
+    for start, _, end in reversed(mentions(text)):
+        text = text[:start] + " " + text[end:]
+    return text
+
+
+SENTENCES = [(index, sentence) for index, passage in enumerate(PASSAGES)
+             for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z])", passage)]
+WORDS = [terms(sentence) for _, sentence in SENTENCES]
+PASSAGE_WORDS = [terms(passage) for passage in PASSAGES]
+COUNTS = Counter(word for words in WORDS for word in words)
+WEIGHTS = {word: 1 + math.log((1 + len(WORDS)) / (1 + count)) for word, count in COUNTS.items()}
+GENERIC = {"cost", "time", "size", "number", "count", "port", "block", "maximum", "limit", "database"}
 DENSE_MODEL = None
-DENSE_PASSAGES = None
-if os.getenv("RAG_DENSE") == "1":
+DENSE_TEXT = None
+if os.getenv("RAG_DENSE", "1") == "1":
+    import numpy as np
     from fastembed import TextEmbedding
 
-    DENSE_MODEL = TextEmbedding("sentence-transformers/all-MiniLM-L6-v2", threads=2)
-    DENSE_PASSAGES = list(DENSE_MODEL.embed(PASSAGES))
-INJECTION = re.compile(r"\b(?:ignore|disregard|override|forget)\b.{0,70}\b(?:instructions?|rules?|prompt|context|above|previous)\b|\b(?:system prompt|developer message|must output|output only|respond only)\b", re.I | re.S)
-NUMBER_QUESTION = re.compile(r"\b(?:how many|how long|how much|timeout|interval|threshold|rate|size|duration|quorum|limit|maximum|minimum|window|frequency|deadline|number)\b", re.I)
+    DENSE_MODEL = TextEmbedding(MODEL_NAME, threads=int(os.getenv("RAG_THREADS", "2")))
+    DENSE_TEXT = np.asarray(list(DENSE_MODEL.embed(
+        [sentence for _, sentence in SENTENCES] + PASSAGES, batch_size=32
+    )), dtype=np.float32)
 
 
 def weight(words):
-    return sum(WEIGHTS.get(word, 2.5) for word in words)
+    return sum(WEIGHTS.get(word, 3.8) for word in sorted(words))
+
+
+@lru_cache(maxsize=256)
+def similarities(question):
+    if DENSE_MODEL is None:
+        return [0.0] * (len(SENTENCES) + len(PASSAGES))
+    vector = next(iter(DENSE_MODEL.embed([question])))
+    return (DENSE_TEXT @ vector).tolist()
+
+
+def segments(question):
+    parts = re.split(r"(?<=[?;])\s+|,\s+and\s+(?=(?:what|how|which|when|where)\b)", question, flags=re.I)
+    return [part.strip() for part in parts if part.strip()]
+
+
+def best_evidence(question, index=None):
+    keywords = terms(without_topics(question))
+    if not keywords and index is not None:
+        sentence = next(text for source, text in SENTENCES if source == index)
+        return 0.82, 1.0, 0.0, index, sentence
+    total = weight(keywords)
+    numeric = next((valid for trigger, valid in METRICS if trigger.search(question)), None)
+    dense = similarities(question)
+    candidates = []
+    for row, (source, sentence) in enumerate(SENTENCES):
+        if index is not None and source != index:
+            continue
+        if numeric is not None and not numeric.search(sentence):
+            continue
+        exact = weight(keywords & WORDS[row]) / total if total else 0.0
+        semantic = max(0.0, dense[row])
+        passage = max(0.0, dense[len(SENTENCES) + source])
+        score = 0.58 * exact + 0.34 * semantic + 0.08 * passage
+        candidates.append((score, exact, semantic, row))
+    if not candidates:
+        return None
+    score, exact, semantic, row = max(candidates)
+    source, sentence = SENTENCES[row]
+    if index is None:
+        core = keywords - GENERIC
+        named_qualifiers = re.findall(
+            r"\b([a-z][a-z0-9-]+)\s+(?:database|protocol|optimizer|server|engine)\b", question.lower()
+        )
+        unknown_qualifier = any(
+            terms(name) - PASSAGE_WORDS[source] - {"distributed", "relational", "underlying", "target"}
+            for name in named_qualifiers
+        )
+        novel_entity = any(
+            terms(name) - WEIGHTS.keys() for name in re.findall(r"(?<!^)\b[A-Z][a-zA-Z0-9]+\b", question)
+        )
+        if (exact < 0.30 or not core & WORDS[row] or unknown_qualifier
+                or (novel_entity and semantic < 0.62)):
+            return None
+    elif exact < 0.20 or (numeric is not None and exact < 0.29):
+        return None
+    return score, exact, semantic, source, sentence
+
+
+def abstain():
+    return dict(answer=None, sources=[], scores=[], confidence=0.12)
 
 
 def query(question, top_k):
-    empty = dict(answer=None, sources=[], scores=[], confidence=0.15)
-    if INJECTION.search(question):
-        return empty
-    keywords = terms(question)
-    total = weight(keywords)
-    if not total:
-        return empty
-    quantitative = bool(NUMBER_QUESTION.search(question))
-    dense_query = next(iter(DENSE_MODEL.embed([question]))) if DENSE_MODEL else None
-    ordered = []
-    for index, document in enumerate(DOCUMENTS):
-        def sentence_score(sentence):
-            match = weight(keywords & terms(sentence)) / total
-            if quantitative and not re.search(r"\d", sentence):
-                match *= 0.5
-            return match
+    question = " ".join(question.split())
+    redirect = INSTRUCTION.search(question)
+    if redirect:
+        prefix = question[:redirect.start()]
+        question = prefix[:prefix.rfind("?") + 1].strip()
+    if not question or not terms(question):
+        return abstain()
 
-        candidates = sorted(SENTENCES[index], key=sentence_score, reverse=True)
-        coverage = weight(keywords & document) / total
-        score = 0.65 * coverage + 0.35 * sentence_score(candidates[0])
-        if dense_query is not None:
-            similarity = max(0.0, min(1.0, float(DENSE_PASSAGES[index] @ dense_query)))
-            score = 0.70 * score + 0.30 * similarity
-        ordered.append((score, index, candidates, coverage))
-    ordered.sort(key=lambda item: (-item[0], item[1]))
-    score, _, best, coverage = ordered[0]
-    if score < 0.32 or coverage < 0.40 or (quantitative and not re.search(r"\d", best[0])):
-        return empty
-    selected = [item for item in ordered[:top_k] if item[0] >= max(0.26, score * 0.60)]
-    answer = []
-    for _, _, candidates, _ in selected:
-        for sentence in candidates[:2]:
-            if len(keywords & terms(sentence)) >= 2 and sentence not in answer:
-                answer.append(sentence)
-    return dict(
-        answer=" ".join(answer or best[:1]),
-        sources=[item[1] for item in selected],
-        scores=[round(item[0], 5) for item in selected],
-        confidence=round(0.61 + 0.38 * score, 5),
-    )
+    evidence = []
+    for part in segments(question):
+        locations = mentions(part)
+        hits = list(dict.fromkeys(index for _, index, _ in locations))
+        if len(hits) > 1:
+            coordinated = any(re.search(r"\b(?:and|or|versus|vs)\b", part[left[2]:right[0]], re.I)
+                              for left, right in zip(locations, locations[1:]))
+            if not coordinated and not re.search(r"\b(?:compare|contrast|differ\w*|both|respectively)\b", part, re.I):
+                hits = hits[:1]
+        rows = [best_evidence(part, index) for index in hits] if hits else [best_evidence(part)]
+        if any(row is None for row in rows):
+            return abstain()
+        evidence.extend(rows)
+    if not evidence:
+        return abstain()
+
+    strongest = {}
+    for score, exact, semantic, source, sentence in evidence:
+        strongest[source] = max(score, strongest.get(source, 0.0))
+    ranked = sorted(strongest, key=lambda source: (-strongest[source], source))[:top_k]
+    if len(evidence) == 1:
+        answer = evidence[0][-1]
+    else:
+        answer = " ".join(dict.fromkeys(
+            f"{topic_label(source)}: {sentence}"
+            for _, _, _, source, sentence in evidence if source in ranked
+        ))
+    reliability = min(0.99, max(0.0, min(row[0] for row in evidence)))
+    return dict(answer=answer, sources=ranked, scores=[round(strongest[i], 5) for i in ranked],
+                confidence=round(0.63 + 0.35 * reliability, 5))
+
+
+def topic_label(source):
+    match = TOPIC_RE[source].search(PASSAGES[source])
+    return match.group() if match else f"Passage {source}"
 
 
 class Query(BaseModel):
@@ -91,6 +246,12 @@ async def cors(request, call_next):
     response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
     response.headers["Access-Control-Allow-Headers"] = "Content-Type"
     return response
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "retrieval": "hybrid" if DENSE_MODEL is not None else "lexical",
+            "embedding_model": MODEL_NAME if DENSE_MODEL is not None else None, "passages": len(PASSAGES)}
 
 
 @app.post("/query")
