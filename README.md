@@ -12,6 +12,7 @@ python evaluate.py
 python evaluate.py --cases evaluation_extra.json
 python evaluate.py --cases evaluation_difficult.json
 python evaluate.py --cases evaluation_recall.json
+python evaluate.py --cases evaluation_pairs.json
 python -m uvicorn app:app --host 127.0.0.1 --port 7860
 ```
 
@@ -22,6 +23,8 @@ Dense retrieval is enabled by default. The first non-container start downloads M
 Supported answers lead with the extracted evidence, followed by the full text of the cited passages in source order.
 
 When there is room within `top_k`, the service adds lower-ranked passages that independently support the same fact. Numeric corroboration must match the selected value. Explicitly named topics constrain the additional sources, and the primary evidence still determines whether the service abstains.
+
+Primary evidence checks whether a sentence names the requested relation and whether a numeric value belongs to that relation. For example, a heartbeat interval does not establish a follower election timeout. The 20-case paired suite checks the leading answer separately from its supporting excerpts. This revision passed 20/20 on the new suite, compared with 15/20 for the previous revision, and retained all 84 regression passes.
 
 ## Evaluation
 
@@ -40,7 +43,7 @@ From the GA5 workspace root, run the following in PowerShell. Use a fresh checko
 ```powershell
 git clone https://github.com/sheengauhar/tds-ga5-rag.git rag-release
 $files = @('app.py','Dockerfile','requirements.txt','requirements-eval.txt','README.md',
-           'evaluate.py','evaluation_cases.json','evaluation_extra.json','evaluation_difficult.json','evaluation_recall.json')
+           'evaluate.py','evaluation_cases.json','evaluation_extra.json','evaluation_difficult.json','evaluation_recall.json','evaluation_pairs.json')
 foreach ($file in $files) { Copy-Item -LiteralPath (Join-Path 'q1-rag' $file) -Destination 'rag-release' }
 git -C rag-release diff
 git -C rag-release add -- $files

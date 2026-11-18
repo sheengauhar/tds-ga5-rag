@@ -1,0 +1,22 @@
+[
+  {"group":"metric","question":"What is the heartbeat interval configured by the Raft leader?","sources":[0],"contains":["250ms"],"primary_only":true},
+  {"group":"missing","question":"What is the follower election timeout in Raft?","sources":[],"contains":[],"primary_only":true},
+  {"group":"metric","question":"How many members must acknowledge MongoDB writes?","sources":[24],"contains":["2 members"],"primary_only":true},
+  {"group":"missing","question":"How many MongoDB shards are configured by default?","sources":[],"contains":[],"primary_only":true},
+  {"group":"metric","question":"How long will InnoDB wait for a row lock?","sources":[21],"contains":["1000ms"],"primary_only":true},
+  {"group":"missing","question":"How long will InnoDB keep an idle connection open?","sources":[],"contains":[],"primary_only":true},
+  {"group":"metric","question":"Which message authentication primitive accompanies AES payload verification?","sources":[46],"contains":["blake2","hmac"],"primary_only":true},
+  {"group":"missing","question":"How many bytes long is the AES initialization vector?","sources":[],"contains":[],"primary_only":true},
+  {"group":"metric","question":"What delay triggers QUIC stream loss detection?","sources":[31],"contains":["1000ms"],"primary_only":true},
+  {"group":"missing","question":"What delay triggers QUIC idle connection termination?","sources":[],"contains":[],"primary_only":true},
+  {"group":"metric","question":"At what occupancy will a B+ tree index split?","sources":[22],"contains":["0.85"],"primary_only":true},
+  {"group":"missing","question":"At what occupancy will a B+ tree index merge adjacent pages?","sources":[],"contains":[],"primary_only":true},
+  {"group":"metric","question":"What are the port numbers for multicast DNS versus recursive DNS?","sources":[33,32],"contains":["5432","9200"],"primary_only":true},
+  {"group":"metric","question":"What is the JWT expiration skew allowance, and how long is the PKCE grant window?","sources":[49,48],"contains":["500ms"],"primary_only":true},
+  {"group":"missing","question":"What is the signing-key rotation interval for JWTs?","sources":[],"contains":[],"primary_only":true},
+  {"group":"metric","question":"Which algorithm selects the shortest paths within an OSPF network?","sources":[39],"contains":["dijkstra"],"primary_only":true},
+  {"group":"missing","question":"How many routes may an OSPF router advertise to each neighbor?","sources":[],"contains":[],"primary_only":true},
+  {"group":"metric","question":"Which mechanism keeps earlier sessions safe if long-term keys are compromised?","sources":[40],"contains":["perfect forward secrecy"],"primary_only":true},
+  {"group":"metric","question":"What is the mini-batch size of stochastic gradient descent versus AdamW?","sources":[10,11],"contains":["256 samples","32 samples"],"primary_only":true},
+  {"group":"metric","question":"What refresh delay applies to a BGP peering keepalive?","sources":[38],"contains":["100ms"],"primary_only":true}
+]

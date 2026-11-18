@@ -25,7 +25,7 @@ TOPICS = (
     "MySQL InnoDB|MySQL|InnoDB", r"B\+?[ -]trees?", "log-structured merge trees?|LSM trees?|RocksDB",
     "MongoDB|WiredTiger", "Apache Cassandra|Cassandra|CQL", "Redis", "Memcached",
     "write-ahead logging|write-ahead logs?|WAL|ARIES", "shadow paging",
-    "Transmission Control Protocol|TCP", "QUIC", "Domain Name System|DNS", "Multicast DNS|mDNS",
+    "Transmission Control Protocol|TCP", "QUIC", "Domain Name System|recursive DNS|DNS", "Multicast DNS|mDNS",
     r"HTTP/2|HTTP 2", r"HTTP/3|HTTP 3", r"TLS 1\.3|Transport Layer Security", r"TLS 1\.2",
     "Border Gateway Protocol|BGP", "Open Shortest Path First|OSPF",
     "public key cryptography|RSA", "elliptic curve cryptography|ECC|ECDSA",
@@ -86,7 +86,7 @@ METRICS = (
 )
 METRICS = [(re.compile(q, re.I), re.compile(s, re.I)) for q, s in METRICS]
 TIME = re.compile(r"\b\d+(?:\.\d+)?\s*(?:ms|milliseconds?|seconds?|minutes?)\b", re.I)
-COUNT_UNITS = r"packets?|streams?|records?|tokens?|samples?|nodes?|acceptors?|participants?|replicas?|layers?|blocks?|members?"
+COUNT_UNITS = r"packets?|streams?|records?|tokens?|samples?|nodes?|acceptors?|participants?|replicas?|layers?|blocks?|members?|routes?|shards?"
 COUNT = re.compile(r"\b(?:number|count) of (" + COUNT_UNITS + r")\b|\bhow many (" + COUNT_UNITS + r")\b", re.I)
 CLAUSES = re.compile(
     r"(?<=[?;])\s+|,?\s+and\s+(?=(?:what|how|which|when|where)\b)"
@@ -166,13 +166,35 @@ def segments(question):
 
 
 def metric(question):
-    requested_count = COUNT.search(question)
+    requested_count = COUNT.search(without_topics(question))
     if requested_count:
         unit = next(group for group in requested_count.groups() if group)
         return re.compile(r"\b\d+\s+(?:[a-z-]+\s+){0,2}" + unit.rstrip("s") + r"s?\b", re.I)
     if re.search(r"\b(?:clock skew|loss detection)\s+threshold\b|\bwhen does .{0,25} retransmit\b", question, re.I):
         return TIME
     return next((valid for trigger, valid in METRICS if trigger.search(question)), None)
+
+
+def requested_relation(question):
+    relations = (
+        (r"\belection[ -]timeouts?\b", r"\belection[ -]timeouts?\b"),
+        (r"\bheartbeat (?:interval|period|frequency)\b", r"\bheartbeats?\b"),
+        (r"\b(?:index|pages?).{0,28}\bmerg(?:e|es|ing)\b|\bmerg(?:e|es|ing)\b.{0,24}\bpages?\b",
+         r"\bmerg(?:e|es|ing)\b"),
+        (r"\b(?:which|what) algorithm\b", r"\balgorithms?\b"),
+    )
+    return next((re.compile(evidence, re.I) for trigger, evidence in relations
+                 if re.search(trigger, question, re.I)), None)
+
+
+def supports_relation(sentence, relation, numeric):
+    if relation is None:
+        return True
+    # A value in the main clause does not measure an event mentioned as its purpose.
+    if numeric is not None:
+        spans = re.split(r"\b(?:to prevent|to avoid|in order to|so that|rather than)\b", sentence, flags=re.I)
+        return any(relation.search(span) and numeric.search(span) for span in spans)
+    return relation.search(sentence) is not None
 
 
 def best_evidence(question, index=None):
@@ -182,6 +204,7 @@ def best_evidence(question, index=None):
         return (0.82, 1.0, 0.0, index, sentence), {}
     total = weight(keywords)
     numeric = metric(question)
+    relation = requested_relation(question)
     dense = similarities(question)
     eligible = (None if index is None else {
         source for source, passage in enumerate(PASSAGES)
@@ -193,6 +216,8 @@ def best_evidence(question, index=None):
         if eligible is not None and source not in eligible:
             continue
         if numeric is not None and not numeric.search(sentence):
+            continue
+        if not supports_relation(sentence, relation, numeric):
             continue
         exact = weight(keywords & WORDS[row]) / total if total else 0.0
         semantic = max(0.0, dense[row])

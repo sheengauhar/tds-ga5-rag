@@ -29,6 +29,8 @@ async def check(client, case, top_k=3):
     if case["sources"]:
         expected = set(case["sources"])
         excerpt = answer.lower().replace("–", "-")
+        if case.get("primary_only"):
+            excerpt = excerpt.split("\n\nsupporting passages:", 1)[0]
         found = all(re.search(r"(?<![\d.])" + re.escape(part) + r"(?!\d)", excerpt)
                     if part[0].isdigit() else part in excerpt for part in case["contains"])
         correct_sources = expected == set(sources) if case.get("exact_sources") else expected <= set(sources)
